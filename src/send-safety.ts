@@ -11,8 +11,17 @@ import {FirmaApiError} from "./client.js"
  *   exists and may be out. Sending again would create a second request.
  * - `unknown`: no usable answer (network error, aborted call, unreadable 2xx), a 5xx outside
  *   Firma's contract (502 PROXY_ERROR from the edge forwarder, 504, 546, any 5xx without Firma's
- *   body), Firma's own 500 (its rollback can fail and keep the request), and a 409 ALREADY_SENT or
- *   SEND_EFFECTS_EXIST that does not name the request. The request may have been sent.
+ *   body), and Firma's own 500 (its rollback can fail and keep the request). The request may have
+ *   been sent.
+ *
+ * A 409 ALREADY_SENT or SEND_EFFECTS_EXIST without `signing_request_id` is also `unknown`. This is
+ * a defensive choice for answers Firma does not currently give, not a description of Firma's
+ * behavior: in the API's create/send-bridge.ts, ALREADY_SENT is always answered with the id
+ * (`refusedWithId`), and an id-less SEND_EFFECTS_EXIST comes only from a send-step rejection after
+ * the rollback answered `deleted`, so nothing would remain. It deliberately deviates from the
+ * Attio reference, which reads such a 409 as not created. Keep it unless the API contract for
+ * these codes is pinned down: the cost is one dashboard check, the alternative risks a second
+ * send.
  */
 export type CreateAndSendFailure =
     | {kind: "not-created"}

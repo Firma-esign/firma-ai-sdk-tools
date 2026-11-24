@@ -1,6 +1,6 @@
 import {describe, expect, it} from "vitest"
 import {firmaTools} from "../src/index.js"
-import {KEY, mockFetch, run, sentResponse, templateI9, templateSingle} from "./helpers.js"
+import {KEY, mockFetch, run, sentResponse, templateDupOrder, templateI9, templateSingle} from "./helpers.js"
 
 describe("sendTemplateForSignature", () => {
     const ada = {firstName: "Ada", lastName: "Lovelace", email: "ada@x.test"}
@@ -37,10 +37,32 @@ describe("sendTemplateForSignature", () => {
             outcome: "sent",
             signingRequestId: "sr-1",
             name: "NDA",
-            signingLink: "https://app.firma.dev/signing/u1",
             invitationEmailSent: true,
             recipients: [{name: "Ada Lovelace", email: "ada@x.test", designation: "Signer", order: 1}],
         })
+        // The signing link is the first signer's credential; it stays out of the model's context.
+        expect(out).not.toHaveProperty("signingLink")
+        expect(JSON.stringify(out)).not.toContain("/signing/")
+    })
+
+    it("returns the signing link only when includeSigningLink is true", async () => {
+        const m = mockFetch({status: 200, json: templateSingle}, {status: 201, json: sentResponse})
+        const tools = firmaTools({apiKey: KEY, fetch: m.fetch, includeSigningLink: true})
+        const out = await run<Record<string, unknown>>(tools.sendTemplateForSignature, {
+            templateId: "tpl-single",
+            recipients: [ada],
+        })
+        expect(out).toMatchObject({outcome: "sent", signingLink: "https://app.firma.dev/signing/u1"})
+    })
+
+    it("includeSigningLink false keeps the link out", async () => {
+        const m = mockFetch({status: 200, json: templateSingle}, {status: 201, json: sentResponse})
+        const tools = firmaTools({apiKey: KEY, fetch: m.fetch, includeSigningLink: false})
+        const out = await run<Record<string, unknown>>(tools.sendTemplateForSignature, {
+            templateId: "tpl-single",
+            recipients: [ada],
+        })
+        expect(out).not.toHaveProperty("signingLink")
     })
 
     it("names the request after the template when no name is given", async () => {
@@ -91,6 +113,74 @@ describe("sendTemplateForSignature", () => {
             ["ada@x.test", "tu-2", "Approver", 2],
             ["bob@x.test", "tu-1", "Signer", 1],
         ])
+    })
+
+    describe("a template with two roles at the same order (the handler needs template_user_id on every actor)", () => {
+        const userIds = templateDupOrder.recipients
+            .filter((r) => r.designation !== "CC")
+            .map((r) => r.id)
+            .sort()
+        const people = [
+            {firstName: "Ada", email: "ada@x.test"},
+            {firstName: "Bob", email: "bob@x.test"},
+        ]
+
+        it.each([
+            ["no templateUserId given", people],
+            ["one templateUserId given", [people[0]!, {...people[1]!, templateUserId: "tu-dup-a"}]],
+            [
+                "both templateUserIds given",
+                [
+                    {...people[0]!, templateUserId: "tu-dup-b"},
+                    {...people[1]!, templateUserId: "tu-dup-a"},
+                ],
+            ],
+        ])("%s: every POSTed recipient names a distinct template user", async (_label, recipients) => {
+            const m = mockFetch({status: 200, json: templateDupOrder}, {status: 201, json: sentResponse})
+            const tools = firmaTools({apiKey: KEY, fetch: m.fetch})
+            const out = await run<{outcome: string}>(tools.sendTemplateForSignature, {
+                templateId: templateDupOrder.id,
+                recipients,
+            })
+            expect(out.outcome).toBe("sent")
+            const body = m.calls[1]!.body as {recipients: Array<Record<string, unknown>>}
+            expect(body.recipients).toHaveLength(userIds.length)
+            for (const recipient of body.recipients) {
+                expect(typeof recipient.template_user_id).toBe("string")
+                expect(recipient).toMatchObject({designation: "Signer", order: 1})
+            }
+            // The multiset of ids equals the template's non-CC user ids: each used once, the CC never.
+            expect(body.recipients.map((r) => r.template_user_id as string).sort()).toEqual(userIds)
+        })
+
+        it("keeps a named role on the recipient who named it", async () => {
+            const m = mockFetch({status: 200, json: templateDupOrder}, {status: 201, json: sentResponse})
+            const tools = firmaTools({apiKey: KEY, fetch: m.fetch})
+            await run(tools.sendTemplateForSignature, {
+                templateId: templateDupOrder.id,
+                recipients: [people[0]!, {...people[1]!, templateUserId: "tu-dup-a"}],
+            })
+            const body = m.calls[1]!.body as {recipients: Array<Record<string, unknown>>}
+            expect(body.recipients.map((r) => [r.email, r.template_user_id])).toEqual([
+                ["ada@x.test", "tu-dup-b"],
+                ["bob@x.test", "tu-dup-a"],
+            ])
+        })
+
+        it("refuses a templateUserId that names the CC row, without sending", async () => {
+            const m = mockFetch({status: 200, json: templateDupOrder})
+            const tools = firmaTools({apiKey: KEY, fetch: m.fetch})
+            const out = await run(tools.sendTemplateForSignature, {
+                templateId: templateDupOrder.id,
+                recipients: [{...people[0]!, templateUserId: "tu-dup-cc"}, people[1]!],
+            })
+            expect(out).toEqual({
+                outcome: "not_sent",
+                errorCode: "RECIPIENTS_DO_NOT_MATCH_TEMPLATE",
+                message: expect.stringContaining('"tu-dup-cc" is not a signing role'),
+            })
+            expect(m.calls).toHaveLength(1)
+        })
     })
 
     it("a template read failure is not_sent and makes no send call", async () => {

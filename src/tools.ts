@@ -29,6 +29,15 @@ export interface FirmaToolsOptions extends FirmaClientOptions {
      * A `toolApproval` setting on `generateText` / `streamText` takes precedence.
      */
     requireApproval?: boolean
+    /**
+     * Adds the first signer's `signingLink` to a `sent` result. Defaults to false.
+     *
+     * The link is a credential: anyone who has it can open the signing page as that signer
+     * (unless the request requires a one-time code). With this on, the link enters the model's
+     * context, the provider's logs and the chat transcript. Turn it on only for embedded-signing
+     * apps that hand the link to the signer themselves.
+     */
+    includeSigningLink?: boolean
 }
 
 /**
@@ -76,11 +85,16 @@ function personName(row: {
     return joined || null
 }
 
-/** One status word from the detail endpoint's flags, using the list endpoint's vocabulary. */
+/**
+ * One status word from the detail endpoint's flags, in the list endpoint's vocabulary and
+ * precedence (`labelOf` in the API's signing-requests-list-status.ts): cancelled, declined,
+ * finished, expired, then in_progress or not_sent. So a row carrying two markers reads the same
+ * in getSigningRequest and listSigningRequests. The detail flags carry no deleted marker.
+ */
 function deriveStatus(flags: z.infer<typeof StatusFlagsSchema> | null | undefined): string {
-    if (flags?.finished) return "finished"
-    if (flags?.declined) return "declined"
     if (flags?.cancelled) return "cancelled"
+    if (flags?.declined) return "declined"
+    if (flags?.finished) return "finished"
     if (flags?.expired) return "expired"
     if (flags?.sent) return "in_progress"
     return "not_sent"
@@ -102,7 +116,8 @@ export type SendTemplateResult =
           outcome: "sent"
           signingRequestId: string
           name: string | null
-          signingLink: string | null
+          /** Present only with `includeSigningLink: true`. A signing credential; see that option. */
+          signingLink?: string | null
           invitationEmailSent: boolean
           recipients: Array<{
               name: string | null
@@ -155,6 +170,7 @@ function errorMessageOf(error: unknown): string {
 export function firmaTools(options: FirmaToolsOptions = {}) {
     const client = new FirmaClient(options)
     const approval = options.requireApproval === false ? {} : {needsApproval: true as const}
+    const includeSigningLink = options.includeSigningLink === true
 
     async function fetchTemplate(templateId: string, abortSignal?: AbortSignal) {
         const body = await client.request({
@@ -416,7 +432,8 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
     const cancelSigningRequest = tool({
         description:
             "Cancels a sent Firma signing request that is not finished, so its recipients can no " +
-            "longer sign. By default Firma emails the recipients about the cancellation. A " +
+            "longer sign. Firma emails the recipients about the cancellation when the request's " +
+            "cancellation email setting is on (notifySigners false turns it off). A " +
             "finished, declined or already cancelled request cannot be cancelled.",
         inputSchema: z.object({
             signingRequestId: idSchema("signing request"),
@@ -428,7 +445,10 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
             notifySigners: z
                 .boolean()
                 .optional()
-                .describe("Whether Firma emails the recipients about the cancellation. Default true."),
+                .describe(
+                    "Whether Firma emails the recipients about the cancellation, when the request's " +
+                        "cancellation email setting is on. Default true; false never emails."
+                ),
         }),
         ...approval,
         execute: async ({signingRequestId, reason, notifySigners}, {abortSignal}) => {
@@ -551,7 +571,7 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
                 outcome: "sent",
                 signingRequestId: sent.id,
                 name: sent.name ?? null,
-                signingLink: sent.first_signer?.signing_link ?? null,
+                ...(includeSigningLink ? {signingLink: sent.first_signer?.signing_link ?? null} : {}),
                 invitationEmailSent: sent.settings?.send_signing_email !== false,
                 recipients: (sent.recipients ?? []).map((recipient) => ({
                     name: recipient.name ?? null,

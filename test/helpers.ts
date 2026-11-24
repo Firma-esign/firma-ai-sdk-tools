@@ -69,6 +69,18 @@ export const templateI9 = {
     fields: [{id: "f1", type: "signature", page_number: 1}],
 }
 
+/** Two Signers at the same order plus a CC: the handler refuses any actor recipient without template_user_id. */
+export const templateDupOrder = {
+    id: "tpl-dup-order",
+    name: "Joint lease",
+    created_date: "2026-01-01T00:00:00Z",
+    recipients: [
+        {id: "tu-dup-cc", email: "cc@x.test", first_name: "C", designation: "CC", order: 2},
+        {id: "tu-dup-a", email: "", first_name: null, designation: "Signer", order: 1},
+        {id: "tu-dup-b", email: "", first_name: null, designation: "Signer", order: 1},
+    ],
+}
+
 export const templateSingle = {
     id: "tpl-single",
     name: "NDA",

@@ -11,7 +11,8 @@
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
     },
     "./package.json": "./package.json"
   },
@@ -36,15 +37,20 @@
   "bugs": {
     "email": "support@firma.dev"
   },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "smoke": "node scripts/live-smoke.mjs",
-    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+    "smoke:pack": "node scripts/pack-smoke.mjs",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build && npm run smoke:pack"
   },
   "peerDependencies": {
-    "ai": "^7.0.0",
+    "ai": "^7.0.178",
     "zod": "^3.25.76 || ^4.1.8"
   },
   "devDependencies": {

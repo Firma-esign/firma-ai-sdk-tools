@@ -2,7 +2,7 @@
 
 [Vercel AI SDK](https://ai-sdk.dev) tools for [Firma](https://firma.dev), the e-signature API. Give an agent access to your Firma templates and signing requests: list and inspect templates, send a template for signature, follow signing progress, fetch the signed PDF, and cancel a request.
 
-Requires `ai` 7.x, `zod` 3.25.76+ or 4.1.8+, and Node.js 22 or later.
+Requires `ai` 7.0.178 or later (7.x), `zod` 3.25.76+ or 4.1.8+, and Node.js 22 or later.
 
 ```sh
 npm install @firma/ai-sdk-tools ai zod
@@ -35,6 +35,7 @@ Keep the key on the server. Do not pass it to client-side code.
 |---|---|---|
 | `apiKey` | `process.env.FIRMA_API_KEY` | Firma API key (workspace or account key). |
 | `requireApproval` | `true` | Marks `sendTemplateForSignature` and `cancelSigningRequest` as needing approval. |
+| `includeSigningLink` | `false` | Adds the first signer's `signingLink` to a `sent` result. The link is a signing credential; see [Signing links](#signing-links). |
 | `baseUrl` | `https://api.firma.dev/functions/v1/signing-request-api` | API base URL. |
 | `fetch` | global `fetch` | A custom fetch implementation. |
 
@@ -70,7 +71,26 @@ const result = await generateText({
 });
 ```
 
-`toolApproval` on the call takes precedence over the tools' own `needsApproval` flag. See `examples/approval-example.ts` for the full approve-then-continue loop. Pass `requireApproval: false` only when another layer already confirms each send.
+`toolApproval` on the call takes precedence over the tools' own `needsApproval` flag. With the object form this holds per tool. With a function `toolApproval`, the function replaces `needsApproval` for every tool: it must return `'user-approval'` for `sendTemplateForSignature` and `cancelSigningRequest`, or sends and cancellations run without approval.
+
+See `examples/approval-example.ts` for the full approve-then-continue loop. Pass `requireApproval: false` only when another layer already confirms each send.
+
+### Signing approvals when the client holds the messages
+
+If your app sends a message history that the client stored back to the server (the `useChat` pattern), the client can forge an approval: it can add an approved response to an approval request the server never issued, or change the recipients of an approved send. Set `experimental_toolApprovalSecret` to a server-side secret on every `generateText` / `streamText` call, both the one that asks for approval and the one that runs the approved tool:
+
+```ts
+const result = await generateText({
+  model: 'openai/gpt-5-mini',
+  messages, // from the client
+  tools: firmaTools(),
+  toolApproval: firmaToolApproval,
+  experimental_toolApprovalSecret: process.env.TOOL_APPROVAL_SECRET, // never sent to the client
+  stopWhen: isStepCount(5),
+});
+```
+
+The AI SDK then signs each approval request with the tool name, call id and input, and refuses (`AI_InvalidToolApprovalSignatureError`) an approval whose signature is missing or does not match, before the tool runs. This package requires `ai` 7.0.178 or later: the signature check exists since 7.0.0, 7.0.36 closed a collision in the signed data, and 7.0.178 stopped signing approval requests of automatically denied calls. Keep the secret out of client code, and rotate it if it leaks.
 
 ## Sending from a template
 
@@ -89,10 +109,16 @@ The send is never retried automatically: repeating it could send a legal documen
 
 | `outcome` | Meaning |
 |---|---|
-| `sent` | Firma created and sent the request. `invitationEmailSent` is false when the template turns off the invitation email. |
+| `sent` | Firma created and sent the request. `invitationEmailSent` is false when the template turns off the invitation email. `signingLink` is present only with `includeSigningLink: true`. |
 | `not_sent` | Nothing was created (the template could not be read, the recipients did not match, or Firma refused the request with a 4xx, 429, or a 503 `ANCHOR_DISABLED_EDGE` / `SEALS_DISABLED`). |
 | `already_sent` | Firma answered 409 `ALREADY_SENT` and named the request that was sent; no new request was made. |
-| `may_have_been_sent` | Firma did not confirm the result (network error, timeout, 5xx, an unreadable response, or a 409 that kept the request). The request may exist and may have been emailed; check `listSigningRequests` or the Firma dashboard before sending again. |
+| `may_have_been_sent` | Firma did not confirm the result (network error, timeout, 5xx or an unreadable response), or answered 409 `SEND_EFFECTS_EXIST` / `SEND_IN_PROGRESS` for a request it kept. The request may exist and may have been emailed; check `listSigningRequests` or the Firma dashboard before sending again. A 409 `ALREADY_SENT` or `SEND_EFFECTS_EXIST` that does not name the request is also reported here. Firma does not currently give that answer; the package treats it as uncertain to be safe. |
+
+### Signing links
+
+Firma's create-and-send answer includes the first signer's signing link. The link is a credential: anyone who has it can open the signing page as that signer, unless the request requires a one-time code. By default the tool leaves it out of the result, so it never reaches the model, the model provider's logs or the chat transcript, where a prompt-injected instruction could repeat it. Firma emails the invitation itself unless the template turns that off.
+
+Pass `firmaTools({ includeSigningLink: true })` only in an embedded-signing app that hands the link to the signer itself. The `sent` result then carries `signingLink`; treat it like a password.
 
 ## Errors
 
@@ -105,6 +131,7 @@ npm install
 npm run typecheck
 npm test
 npm run build
+npm run smoke:pack   # packs the package, then require() and import() it from a throwaway consumer
 FIRMA_API_KEY=... FIRMA_SMOKE_TEMPLATE_ID=... npm run smoke   # live: reads, one draft created and deleted
 ```
 

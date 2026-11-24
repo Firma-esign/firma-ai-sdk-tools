@@ -380,6 +380,11 @@ describe("getSigningRequest", () => {
         [{sent: true, expired: true}, "expired"],
         [{sent: true}, "in_progress"],
         [{sent: false}, "not_sent"],
+        // Two markers: the list endpoint's labelOf order (cancelled, declined, finished, expired).
+        [{sent: true, cancelled: true, declined: true}, "cancelled"],
+        [{sent: true, cancelled: true, finished: true}, "cancelled"],
+        [{sent: true, declined: true, finished: true}, "declined"],
+        [{sent: true, finished: true, expired: true}, "finished"],
     ])("status flags %j derive %s", async (flags, expected) => {
         const m = mockFetch({status: 200, json: {...detail, status: flags}}, {status: 200, json: {results: []}})
         const tools = firmaTools({apiKey: KEY, fetch: m.fetch})
