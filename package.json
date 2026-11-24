@@ -1,0 +1,57 @@
+{
+  "name": "@firma/ai-sdk-tools",
+  "version": "0.1.0",
+  "description": "Vercel AI SDK tools for the Firma e-signature API: templates, signing requests, signed documents.",
+  "license": "MIT",
+  "type": "module",
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "keywords": [
+    "ai",
+    "ai-sdk",
+    "vercel-ai-sdk",
+    "tools",
+    "firma",
+    "e-signature",
+    "esignature",
+    "signing"
+  ],
+  "homepage": "https://docs.firma.dev",
+  "bugs": {
+    "email": "support@firma.dev"
+  },
+  "scripts": {
+    "build": "rm -rf dist && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "smoke": "node scripts/live-smoke.mjs",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "peerDependencies": {
+    "ai": "^7.0.0",
+    "zod": "^3.25.76 || ^4.1.8"
+  },
+  "devDependencies": {
+    "ai": "^7.0.181",
+    "zod": "^4.1.8",
+    "typescript": "^5.9.3",
+    "vitest": "^4.1.12",
+    "@types/node": "^22.19.0"
+  }
+}
