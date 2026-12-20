@@ -1,8 +1,9 @@
 // Live smoke test against the Firma API, using the built package (run `npm run build` first).
 //
-// Reads the API key from FIRMA_API_KEY only; never prints it. Exercises the read tools, the
-// send tool's pre-flight refusal (which stops before any send), and one draft create plus
-// delete. It never calls create-and-send and never prints signing links or download URLs.
+// Reads the API key from FIRMA_API_KEY only; never prints it. Exercises the read tools (including
+// the batch status read), the send tool's pre-flight refusal (which stops before any send), and
+// one draft create plus delete. It never calls create-and-send and never prints signing links,
+// download URLs or recipient ids.
 //
 // Usage: FIRMA_API_KEY=... FIRMA_SMOKE_TEMPLATE_ID=<template id> node scripts/live-smoke.mjs
 // FIRMA_SMOKE_SKIP_DRAFT=1 skips the draft create and delete.
@@ -53,10 +54,12 @@ await step("getTemplate", async () => {
 })
 
 let anyRequestId = null
+let listedIds = []
 await step("listSigningRequests", async () => {
     const out = await call("listSigningRequests", {pageSize: 3})
     expect(Array.isArray(out.signingRequests), "signingRequests is not an array")
     anyRequestId = out.signingRequests[0]?.id ?? null
+    listedIds = out.signingRequests.map((r) => r.id)
     return `${out.signingRequests.length} on page 1 of ${out.pagination.totalCount} total; statuses [${out.signingRequests.map((r) => r.status).join(", ")}]`
 })
 
@@ -65,6 +68,23 @@ await step("getSigningRequest (first listed)", async () => {
     const out = await call("getSigningRequest", {signingRequestId: anyRequestId})
     expect(out.id === anyRequestId, "id mismatch")
     return `status ${out.status}, ${out.recipients === null ? "recipients unreadable" : `${out.recipients.length} recipient(s)`}`
+})
+
+await step("getSigningRequestStatus (listed ids, one repeated, one unknown)", async () => {
+    if (listedIds.length === 0) return "skipped, no requests"
+    const unknownId = "00000000-0000-4000-8000-000000000000"
+    const out = await call("getSigningRequestStatus", {
+        signingRequestIds: [...listedIds, listedIds[0], unknownId],
+    })
+    expect(Array.isArray(out.signingRequests), "signingRequests is not an array")
+    expect(out.signingRequests.length === listedIds.length, `${out.signingRequests.length} results for ${listedIds.length} ids`)
+    expect(out.notFound.includes(unknownId), "unknown id not in notFound")
+    for (const row of out.signingRequests) {
+        expect(listedIds.includes(row.id), "result for an id that was not asked")
+        expect(typeof row.certificateReady === "boolean", "certificateReady is not a boolean")
+        expect(row.recipients.every((r) => !("id" in r)), "a recipient id reached the result")
+    }
+    return `${out.signingRequests.length} found, ${out.notFound.length} not found; statuses [${out.signingRequests.map((r) => r.status).join(", ")}]`
 })
 
 await step("listSigningRequests status=finished + downloadSignedDocument", async () => {

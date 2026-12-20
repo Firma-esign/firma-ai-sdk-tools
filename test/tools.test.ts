@@ -9,12 +9,13 @@ afterEach(() => {
 })
 
 describe("firmaTools setup", () => {
-    it("exposes the seven tools", () => {
+    it("exposes the eight tools", () => {
         const tools = firmaTools({apiKey: KEY})
         expect(Object.keys(tools).sort()).toEqual([
             "cancelSigningRequest",
             "downloadSignedDocument",
             "getSigningRequest",
+            "getSigningRequestStatus",
             "getTemplate",
             "listSigningRequests",
             "listTemplates",
@@ -31,6 +32,7 @@ describe("firmaTools setup", () => {
             "getTemplate",
             "listSigningRequests",
             "getSigningRequest",
+            "getSigningRequestStatus",
             "downloadSignedDocument",
         ] as const) {
             expect(tools[name].needsApproval).toBeUndefined()
@@ -576,7 +578,7 @@ describe("input schemas", () => {
             parse(tools.sendTemplateForSignature, {
                 templateId: "t",
                 recipients: [{firstName: "Ada", email: "ada@x.test"}],
-                expirationHours: 0,
+                expirationHours: -1,
             })
         ).toBe(false)
     })

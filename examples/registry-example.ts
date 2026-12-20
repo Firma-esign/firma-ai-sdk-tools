@@ -2,7 +2,7 @@
 // compiles it against the current `ai` release. Running it needs FIRMA_API_KEY and an AI Gateway
 // key (AI_GATEWAY_API_KEY), and it only uses read tools.
 import { generateText, isStepCount } from 'ai';
-import { firmaTools } from '@firma/ai-sdk-tools';
+import { firmaTools } from '@firma-dev/ai-sdk-tools';
 
 // reads FIRMA_API_KEY
 const { text } = await generateText({

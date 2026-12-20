@@ -1,8 +1,9 @@
 import {z} from "zod"
 import {FirmaApiError} from "./client.js"
 
-// Response shapes (Firma API 01.45.00). Only the fields the tools return are read; the rest are
-// ignored so additive API changes do not break parsing.
+// Response shapes (Firma API 01.46.01). Only the fields the tools return are read; the rest are
+// ignored (zod strips unknown keys), so additive API changes do not break parsing and fields the
+// package does not use, such as the notary fields, never reach tool output.
 
 export const PaginationSchema = z.object({
     current_page: z.number(),
@@ -86,6 +87,40 @@ export const SigningRequestDetailSchema = z.object({
         })
         .nullish(),
     certificate: z.object({generated: z.boolean().nullish()}).nullish(),
+})
+
+/** GET /signing-requests/status (SigningRequestStatusBatch). */
+export const SigningRequestStatusBatchSchema = z.object({
+    results: z.array(
+        z.object({
+            id: z.string(),
+            status: z.string(),
+            sent_on: z.string().nullish(),
+            finished_on: z.string().nullish(),
+            cancelled_on: z.string().nullish(),
+            declined_on: z.string().nullish(),
+            expires_at: z.string().nullish(),
+            certificate_ready: z.boolean().nullish(),
+            recipients: z
+                .array(
+                    z.object({
+                        designation: z.string().nullish(),
+                        order: z.number().nullish(),
+                        status: z.string(),
+                    })
+                )
+                .nullish(),
+            seals: z
+                .array(
+                    z.object({
+                        order: z.number().nullish(),
+                        status: z.string(),
+                    })
+                )
+                .nullish(),
+        })
+    ),
+    not_found: z.array(z.string()).nullish(),
 })
 
 export const SigningRequestUsersSchema = z.object({

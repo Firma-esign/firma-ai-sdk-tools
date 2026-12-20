@@ -40,7 +40,7 @@ try {
     })
 
     const consumer = join(work, "consumer")
-    const target = join(consumer, "node_modules", "@firma", "ai-sdk-tools")
+    const target = join(consumer, "node_modules", "@firma-dev", "ai-sdk-tools")
     mkdirSync(target, {recursive: true})
     execFileSync("tar", ["-xzf", join(work, packed.filename), "-C", target, "--strip-components=1"])
     // Peer dependencies come from this repo's devDependencies.
@@ -52,21 +52,21 @@ try {
         `const m = ${loader};` +
         "if (typeof m.firmaTools !== 'function') throw new Error('firmaTools is not a function');" +
         "const names = Object.keys(m.firmaTools({apiKey: 'pack-smoke'})).sort();" +
-        "if (names.length !== 7) throw new Error('expected 7 tools, got ' + names.join(','));" +
+        "if (names.length !== 8) throw new Error('expected 8 tools, got ' + names.join(','));" +
         "if (typeof m.FirmaApiError !== 'function') throw new Error('FirmaApiError missing');" +
         "console.log(names.join(','));"
 
-    check("require('@firma/ai-sdk-tools')", () =>
-        execFileSync(process.execPath, ["-e", probe("require('@firma/ai-sdk-tools')")], {
+    check("require('@firma-dev/ai-sdk-tools')", () =>
+        execFileSync(process.execPath, ["-e", probe("require('@firma-dev/ai-sdk-tools')")], {
             cwd: consumer,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"],
         }).trim()
     )
-    check("import('@firma/ai-sdk-tools')", () =>
+    check("import('@firma-dev/ai-sdk-tools')", () =>
         execFileSync(
             process.execPath,
-            ["--input-type=module", "-e", probe("await import('@firma/ai-sdk-tools')")],
+            ["--input-type=module", "-e", probe("await import('@firma-dev/ai-sdk-tools')")],
             {cwd: consumer, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"]}
         ).trim()
     )

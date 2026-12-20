@@ -1,10 +1,9 @@
 import {tool} from "ai"
 import {z} from "zod"
-import {FirmaApiError, FirmaClient, segment, type FirmaClientOptions} from "./client.js"
+import {FirmaApiError, FirmaClient, isSettledReadLimit, segment, type FirmaClientOptions} from "./client.js"
 import {
     CancelSchema,
     CreateAndSendResponseSchema,
-    DownloadSchema,
     PaginationSchema,
     SigningRequestDetailSchema,
     SigningRequestListSchema,
@@ -21,6 +20,10 @@ import {
     planTemplateRecipients,
     templateUsers,
 } from "./send-safety.js"
+import {createDownloadTool} from "./download-tool.js"
+import {createSigningRequestStatusTool, settledReadLimitError} from "./status-tool.js"
+
+export type {DownloadResult} from "./download-tool.js"
 
 export interface FirmaToolsOptions extends FirmaClientOptions {
     /**
@@ -141,17 +144,6 @@ export type SendTemplateResult =
       }
     | {outcome: "not_sent"; errorCode: string; message: string}
 
-export type DownloadResult =
-    | {
-          available: true
-          status: string
-          isPartial: boolean
-          downloadUrl: string
-          generatedAt: string | null
-          expiresAt: string
-      }
-    | {available: false; reason: string; message: string; retryAfterSeconds: number | null}
-
 function errorCodeOf(error: unknown): string {
     return error instanceof FirmaApiError ? error.code : "UNEXPECTED_ERROR"
 }
@@ -160,12 +152,19 @@ function errorMessageOf(error: unknown): string {
     return error instanceof Error ? error.message : "Unexpected error."
 }
 
+/** True when a template has a notary role (designation `notary`, matched without case). */
+function hasNotaryRole(template: z.infer<typeof TemplateSchema>): boolean {
+    return (template.recipients ?? []).some(
+        (recipient) => (recipient.designation ?? "").toLowerCase() === "notary"
+    )
+}
+
 /**
  * Creates the Firma tools for the Vercel AI SDK.
  *
  * Read tools: listTemplates, getTemplate, listSigningRequests, getSigningRequest,
- * downloadSignedDocument. Write tools (marked as needing approval unless `requireApproval` is
- * false): sendTemplateForSignature, cancelSigningRequest.
+ * getSigningRequestStatus, downloadSignedDocument. Write tools (marked as needing approval unless
+ * `requireApproval` is false): sendTemplateForSignature, cancelSigningRequest.
  */
 export function firmaTools(options: FirmaToolsOptions = {}) {
     const client = new FirmaClient(options)
@@ -184,7 +183,8 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
     const listTemplates = tool({
         description:
             "Lists the Firma document templates in the workspace of the API key, with each " +
-            "template's signing roles (template user id, Signer or Approver, signing order) and " +
+            "template's signing roles (template user id, designation (such as Signer or " +
+            "Approver), signing order) and " +
             "number of CC recipients. Results are paginated.",
         inputSchema: z.object({
             name: z.string().optional().describe("Matches templates whose name contains this text."),
@@ -227,7 +227,8 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
     const getTemplate = tool({
         description:
             "Returns one Firma template: name, page count, default expiration in hours, number " +
-            "of fields, its signing roles (template user id, Signer or Approver, signing order) " +
+            "of fields, its signing roles (template user id, designation (such as Signer or " +
+            "Approver), signing order) " +
             "and its CC recipients. A signing request sent from the template needs one " +
             "recipient per signing role.",
         inputSchema: z.object({templateId: idSchema("template")}),
@@ -333,14 +334,20 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
             "Returns one Firma signing request: its status (not_sent, in_progress, finished, " +
             "declined, cancelled or expired), key dates, whether the completion certificate is " +
             "generated, and each recipient's role, signing order and finished or declined date. " +
-            "recipients is null when the recipient list could not be read.",
+            "recipients is null when the recipient list could not be read. A request that " +
+            "settled before today can be read 20 times per API key " +
+            "per UTC day; getSigningRequestStatus has no such limit.",
         inputSchema: z.object({signingRequestId: idSchema("signing request")}),
         execute: async ({signingRequestId}, {abortSignal}) => {
             const path = `/signing-requests/${segment(signingRequestId)}`
-            const detail = parseOrThrow(
-                SigningRequestDetailSchema,
-                await client.request({method: "GET", path, abortSignal})
-            )
+            let detailBody: unknown
+            try {
+                detailBody = await client.request({method: "GET", path, abortSignal})
+            } catch (error) {
+                if (isSettledReadLimit(error)) throw settledReadLimitError(error, signingRequestId)
+                throw error
+            }
+            const detail = parseOrThrow(SigningRequestDetailSchema, detailBody)
             let recipients: Array<{
                 name: string | null
                 email: string | null
@@ -364,7 +371,11 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
                         declinedOn: user.declined_on ?? null,
                     }))
                     .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
-            } catch (_error) {
+            } catch (error) {
+                // A 429 is surfaced (the daily read limit counts /users too); any other failure
+                // leaves recipients null.
+                if (isSettledReadLimit(error)) throw settledReadLimitError(error, signingRequestId)
+                if (error instanceof FirmaApiError && error.status === 429) throw error
                 recipients = null
             }
             const timestamps = detail.timestamps
@@ -384,50 +395,7 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
         },
     })
 
-    const downloadSignedDocument = tool({
-        description:
-            "Returns a temporary pre-signed URL for the PDF of a sent Firma signing request, with " +
-            "its expiry time. For a finished request it is the final signed PDF with the " +
-            "completion certificate; for an unfinished one (in progress, cancelled, declined or " +
-            "expired) it is a partial snapshot (isPartial true). available is false when no " +
-            "document exists yet: the request was never sent, or it just finished and the " +
-            "certificate is still being generated (retryAfterSeconds, when Firma gives one).",
-        inputSchema: z.object({signingRequestId: idSchema("signing request")}),
-        execute: async ({signingRequestId}, {abortSignal}): Promise<DownloadResult> => {
-            try {
-                const body = await client.request({
-                    method: "GET",
-                    path: `/signing-requests/${segment(signingRequestId)}/download`,
-                    abortSignal,
-                })
-                const parsed = parseOrThrow(DownloadSchema, body)
-                return {
-                    available: true,
-                    status: parsed.status,
-                    isPartial: parsed.is_partial,
-                    downloadUrl: parsed.download_url,
-                    generatedAt: parsed.generated_at ?? null,
-                    expiresAt: parsed.expires_at,
-                }
-            } catch (error) {
-                if (error instanceof FirmaApiError && (error.status === 409 || error.status === 503)) {
-                    const reason = error.firmaError ?? error.code
-                    const message =
-                        error.firmaMessage ??
-                        (error.status === 503
-                            ? "The document is still being generated."
-                            : "No document is available for this signing request yet.")
-                    return {
-                        available: false,
-                        reason,
-                        message,
-                        retryAfterSeconds: error.retryAfterSeconds,
-                    }
-                }
-                throw error
-            }
-        },
-    })
+    const downloadSignedDocument = createDownloadTool(client)
 
     const cancelSigningRequest = tool({
         description:
@@ -478,7 +446,8 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
             "for signature in one step (POST /signing-requests/create-and-send). The template's " +
             "fields, settings and CC recipients are kept. Each recipient fills one of the " +
             "template's signing roles: the one named by templateUserId, otherwise the next free " +
-            "role in signing order. Firma requires exactly one recipient per role. " +
+            "role in signing order. Firma requires exactly one recipient per role. A template " +
+            "with a notary role is not sent. " +
             "The call is never repeated automatically. outcome is sent, not_sent (nothing was " +
             "created), already_sent (Firma reports an earlier send of this request), or " +
             "may_have_been_sent (Firma did not confirm the result; the request may exist and " +
@@ -509,9 +478,13 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
             expirationHours: z
                 .number()
                 .int()
-                .min(1)
+                .min(0)
+                .max(8760)
                 .optional()
-                .describe("Hours until the request expires. Defaults to the template's setting."),
+                .describe(
+                    "Hours until the request expires, a whole number from 0 to 8760; 0 means the " +
+                        "request never expires. Defaults to the template's setting."
+                ),
         }),
         ...approval,
         execute: async (input, {abortSignal}): Promise<SendTemplateResult> => {
@@ -524,6 +497,16 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
                     outcome: "not_sent",
                     errorCode: errorCodeOf(error),
                     message: `The template could not be read: ${errorMessageOf(error)}`,
+                }
+            }
+
+            if (hasNotaryRole(template)) {
+                return {
+                    outcome: "not_sent",
+                    errorCode: "NOTARY_TEMPLATE_NOT_SUPPORTED",
+                    message:
+                        "This template has a notary role. Sending it needs a notary chosen from the " +
+                        "company's roster, which this package does not do; nothing was sent.",
                 }
             }
 
@@ -645,6 +628,7 @@ export function firmaTools(options: FirmaToolsOptions = {}) {
         getTemplate,
         listSigningRequests,
         getSigningRequest,
+        getSigningRequestStatus: createSigningRequestStatusTool(client),
         downloadSignedDocument,
         sendTemplateForSignature,
         cancelSigningRequest,

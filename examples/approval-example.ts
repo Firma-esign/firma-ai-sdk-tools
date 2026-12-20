@@ -6,7 +6,7 @@
 // when the approval comes back, so a client that holds the messages (useChat) cannot forge an
 // approval or change an approved call's input. Set it on both calls; never send it to the client.
 import { generateText, isStepCount, type ModelMessage } from 'ai';
-import { firmaToolApproval, firmaTools } from '@firma/ai-sdk-tools';
+import { firmaToolApproval, firmaTools } from '@firma-dev/ai-sdk-tools';
 
 const tools = firmaTools();
 const toolApprovalSecret = process.env.TOOL_APPROVAL_SECRET;

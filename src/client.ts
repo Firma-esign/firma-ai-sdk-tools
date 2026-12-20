@@ -1,9 +1,10 @@
 /**
  * Minimal Firma REST API client used by the tools.
  *
- * Contract: Firma API 01.45.00 (https://app.firma.dev/openapi.json), servers[0]. Authentication is
+ * Contract: Firma API 01.46.01 (https://app.firma.dev/openapi.json), servers[0]. Authentication is
  * the raw API key in the Authorization header (no "Bearer" prefix). The client never retries: a
- * repeated write could send a legal document twice.
+ * repeated write could send a legal document twice, and a 429 READ_LIMIT_EXCEEDED must never be
+ * retried.
  */
 export const FIRMA_BASE_URL = "https://api.firma.dev/functions/v1/signing-request-api"
 
@@ -23,6 +24,12 @@ export class FirmaApiError extends Error {
     readonly firmaError: string | null
     /** Firma's `message` value, when the body has one. */
     readonly firmaMessage: string | null
+    /** Firma's `code` value, when the body has one (unlike `code`, never an `HTTP_<status>` fallback). */
+    readonly firmaCode: string | null
+    /** Firma's `details` object, when the body has one. */
+    readonly details: Record<string, unknown> | null
+    /** `details.resets_at` of a 429 READ_LIMIT_EXCEEDED: when the daily read limit resets (00:00 UTC). */
+    readonly resetsAt: string | null
 
     constructor({
         status,
@@ -33,6 +40,9 @@ export class FirmaApiError extends Error {
         retryAfterSeconds = null,
         firmaError = null,
         firmaMessage = null,
+        firmaCode = null,
+        details = null,
+        resetsAt = null,
     }: {
         status: number
         code: string
@@ -42,6 +52,9 @@ export class FirmaApiError extends Error {
         retryAfterSeconds?: number | null
         firmaError?: string | null
         firmaMessage?: string | null
+        firmaCode?: string | null
+        details?: Record<string, unknown> | null
+        resetsAt?: string | null
     }) {
         super(
             message.length > MAX_MESSAGE_LENGTH
@@ -56,6 +69,9 @@ export class FirmaApiError extends Error {
         this.retryAfterSeconds = retryAfterSeconds
         this.firmaError = firmaError
         this.firmaMessage = firmaMessage
+        this.firmaCode = firmaCode
+        this.details = details
+        this.resetsAt = resetsAt
     }
 }
 
@@ -85,6 +101,21 @@ function readEnvKey(): string | undefined {
 
 function stringOrNull(value: unknown): string | null {
     return typeof value === "string" && value !== "" ? value : null
+}
+
+function secondsOrNull(value: unknown): number | null {
+    const seconds = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)
+    return Number.isFinite(seconds) && seconds >= 0 ? Math.trunc(seconds) : null
+}
+
+/** The daily read limit of a signing request that settled before the current UTC day. */
+export function isSettledReadLimit(error: unknown): error is FirmaApiError {
+    return (
+        error instanceof FirmaApiError &&
+        error.status === 429 &&
+        error.code === "READ_LIMIT_EXCEEDED" &&
+        error.details?.scope === "settled_request_daily"
+    )
 }
 
 export class FirmaClient {
@@ -162,16 +193,39 @@ export class FirmaClient {
             const firmaMessage = stringOrNull(errorBody.message)
             const code = firmaCode ?? `HTTP_${response.status}`
             const detail = firmaError ?? firmaMessage ?? (response.statusText || "Request failed")
-            const retryAfter = Number.parseInt(response.headers.get("Retry-After") ?? "", 10)
+            const details =
+                errorBody.details && typeof errorBody.details === "object" && !Array.isArray(errorBody.details)
+                    ? (errorBody.details as Record<string, unknown>)
+                    : null
+            let retryAfterSeconds = secondsOrNull(response.headers.get("Retry-After"))
+            if (retryAfterSeconds === null && response.status === 429) {
+                retryAfterSeconds = secondsOrNull(details?.retry_after_seconds)
+            }
+            const settledReadLimit =
+                response.status === 429 &&
+                code === "READ_LIMIT_EXCEEDED" &&
+                details?.scope === "settled_request_daily"
+            const resetsAt = settledReadLimit ? stringOrNull(details?.resets_at) : null
+            let message = `Firma API error ${response.status} (${code}): ${detail}`
+            if (settledReadLimit) {
+                // Never retried: the request will not change, and the limit resets at 00:00 UTC.
+                message += `. The daily read limit resets at ${resetsAt ?? "00:00 UTC"}; this is not retried.`
+            } else if (response.status === 429 && retryAfterSeconds !== null) {
+                message += `. Retry after ${retryAfterSeconds} seconds.`
+            }
             throw new FirmaApiError({
                 status: response.status,
                 code,
-                message: `Firma API error ${response.status} (${code}): ${detail}`,
+                message,
                 hasFirmaBody: Boolean(firmaError && firmaCode),
                 signingRequestId: stringOrNull(errorBody.signing_request_id),
-                retryAfterSeconds: Number.isFinite(retryAfter) ? retryAfter : null,
+                // A settled read limit is never retried, so it carries no retry delay.
+                retryAfterSeconds: settledReadLimit ? null : retryAfterSeconds,
                 firmaError,
                 firmaMessage,
+                firmaCode,
+                details,
+                resetsAt,
             })
         }
 

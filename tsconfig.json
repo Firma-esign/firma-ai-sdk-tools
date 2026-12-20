@@ -23,7 +23,7 @@
     "outDir": "dist",
     "rootDir": ".",
     "paths": {
-      "@firma/ai-sdk-tools": [
+      "@firma-dev/ai-sdk-tools": [
         "./src/index.ts"
       ]
     },

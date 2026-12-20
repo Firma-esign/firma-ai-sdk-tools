@@ -1,5 +1,5 @@
 {
-  "name": "@firma/ai-sdk-tools",
+  "name": "@firma-dev/ai-sdk-tools",
   "version": "0.1.0",
   "description": "Vercel AI SDK tools for the Firma e-signature API: templates, signing requests, signed documents.",
   "license": "MIT",
@@ -33,13 +33,17 @@
     "esignature",
     "signing"
   ],
-  "homepage": "https://docs.firma.dev",
+  "author": "Firma <support@firma.dev>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Firma-esign/firma-ai-sdk-tools.git"
+  },
+  "homepage": "https://docs.firma.dev/guides/vercel-ai-sdk-integration",
   "bugs": {
-    "email": "support@firma.dev"
+    "url": "https://github.com/Firma-esign/firma-ai-sdk-tools/issues"
   },
   "publishConfig": {
-    "access": "public",
-    "provenance": true
+    "access": "public"
   },
   "scripts": {
     "build": "rm -rf dist && tsc -p tsconfig.build.json",
@@ -54,10 +58,10 @@
     "zod": "^3.25.76 || ^4.1.8"
   },
   "devDependencies": {
-    "ai": "^7.0.181",
-    "zod": "^4.1.8",
+    "ai": "^7.1.15",
+    "zod": "^4.6.7",
     "typescript": "^5.9.3",
     "vitest": "^4.1.12",
-    "@types/node": "^22.19.0"
+    "@types/node": "^22.20.8"
   }
 }
