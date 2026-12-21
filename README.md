@@ -80,6 +80,23 @@ const result = await generateText({
 
 `toolApproval` on the call takes precedence over the tools' own `needsApproval` flag. With the object form this holds per tool. With a function `toolApproval`, the function replaces `needsApproval` for every tool: it must return `'user-approval'` for `sendTemplateForSignature` and `cancelSigningRequest`, or sends and cancellations run without approval.
 
+Collect all approval responses from the same step into one `role: 'tool'` message before continuing. The AI SDK reads approval responses from the last message only.
+
+```ts
+messages.push(...result.response.messages);
+const responses = [];
+for (const part of result.content) {
+  if (part.type !== 'tool-approval-request') continue;
+  const approved = await askForApproval(part.toolCall); // ask the person in your app
+  responses.push({
+    type: 'tool-approval-response' as const,
+    approvalId: part.approvalId,
+    approved,
+  });
+}
+if (responses.length > 0) messages.push({ role: 'tool', content: responses });
+```
+
 See `examples/approval-example.ts` for the full approve-then-continue loop. Pass `requireApproval: false` only when another layer already confirms each send.
 
 ### Signing approvals when the client holds the messages

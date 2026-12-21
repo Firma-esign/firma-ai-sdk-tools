@@ -29,17 +29,18 @@ const first = await generateText({
 });
 messages.push(...first.response.messages);
 
+const responses = [];
 for (const part of first.content) {
   if (part.type !== 'tool-approval-request') continue;
   console.log('Approval needed for', part.toolCall.toolName, part.toolCall.input);
   const approved = true; // ask the person here
-  messages.push({
-    role: 'tool',
-    content: [
-      { type: 'tool-approval-response', approvalId: part.approvalId, approved },
-    ],
+  responses.push({
+    type: 'tool-approval-response' as const,
+    approvalId: part.approvalId,
+    approved,
   });
 }
+if (responses.length > 0) messages.push({ role: 'tool', content: responses });
 
 const second = await generateText({
   model: 'openai/gpt-5-mini',

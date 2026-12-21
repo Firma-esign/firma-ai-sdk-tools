@@ -172,6 +172,64 @@ describe("with generateText", () => {
             expect(m.calls.map((c) => c.method)).toEqual(["GET", "POST"])
         })
 
+        it("handles two approvals from one step in a single tool message", async () => {
+            const ids = ["sr-1", "sr-2"]
+            for (const approved of [true, false]) {
+                const m = mockFetch(
+                    ...(approved
+                        ? ids.map((id) => ({
+                              status: 200,
+                              json: {message: "ok", signing_request_id: id},
+                          }))
+                        : [])
+                )
+                const tools = firmaTools({apiKey: KEY, fetch: m.fetch})
+                const messages: ModelMessage[] = [
+                    {role: "user", content: "Cancel both signing requests"},
+                ]
+                const first = await generateText({
+                    model: modelCalling(
+                        ids.map((signingRequestId) => ({
+                            toolName: "cancelSigningRequest",
+                            input: {signingRequestId},
+                        }))
+                    ),
+                    tools,
+                    messages,
+                    toolApproval: firmaToolApproval,
+                    experimental_toolApprovalSecret: SECRET,
+                    stopWhen: isStepCount(1),
+                })
+                expect(m.calls).toHaveLength(0)
+                messages.push(...first.response.messages)
+                const responses = []
+                for (const part of first.content) {
+                    if (part.type !== "tool-approval-request") continue
+                    responses.push({
+                        type: "tool-approval-response" as const,
+                        approvalId: part.approvalId,
+                        approved,
+                    })
+                }
+                expect(responses).toHaveLength(2)
+                messages.push({role: "tool", content: responses})
+                const second = await generateText({
+                    model: doneModel(),
+                    tools,
+                    messages,
+                    toolApproval: firmaToolApproval,
+                    experimental_toolApprovalSecret: SECRET,
+                    stopWhen: isStepCount(1),
+                })
+                expect(second.text).toBe("done")
+                expect(m.calls.map((c) => `${c.method} ${c.url.pathname}`).sort()).toEqual(
+                    approved
+                        ? ids.map((id) => `POST /functions/v1/signing-request-api/signing-requests/${id}/cancel`)
+                        : []
+                )
+            }
+        })
+
         it("refuses an approval the server did not sign (forged by the client), with no Firma call", async () => {
             const m = mockFetch()
             const {tools, messages} = await requestApproval(undefined, m.fetch)
