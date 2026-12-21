@@ -1,6 +1,6 @@
 {
   "name": "@firma-dev/ai-sdk-tools",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Vercel AI SDK tools for the Firma e-signature API: templates, signing requests, signed documents.",
   "license": "MIT",
   "type": "module",
@@ -38,7 +38,7 @@
     "type": "git",
     "url": "git+https://github.com/Firma-esign/firma-ai-sdk-tools.git"
   },
-  "homepage": "https://github.com/Firma-esign/firma-ai-sdk-tools#readme",
+  "homepage": "https://docs.firma.dev/guides/vercel-ai-sdk-integration",
   "bugs": {
     "url": "https://github.com/Firma-esign/firma-ai-sdk-tools/issues"
   },
