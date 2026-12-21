@@ -38,7 +38,7 @@
     "type": "git",
     "url": "git+https://github.com/Firma-esign/firma-ai-sdk-tools.git"
   },
-  "homepage": "https://docs.firma.dev/guides/vercel-ai-sdk-integration",
+  "homepage": "https://github.com/Firma-esign/firma-ai-sdk-tools#readme",
   "bugs": {
     "url": "https://github.com/Firma-esign/firma-ai-sdk-tools/issues"
   },

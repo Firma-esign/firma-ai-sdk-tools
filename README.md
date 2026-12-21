@@ -150,7 +150,6 @@ FIRMA_API_KEY=... FIRMA_SMOKE_TEMPLATE_ID=... npm run smoke   # live: reads, one
 
 ## Links
 
-- AI SDK integration guide: https://docs.firma.dev/guides/vercel-ai-sdk-integration
 - Firma API reference: https://docs.firma.dev
 - Support: support@firma.dev
 
